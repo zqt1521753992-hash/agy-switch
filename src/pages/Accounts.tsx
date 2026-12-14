@@ -34,7 +34,7 @@ import { getAccountTier, type AccountTier } from "../utils/accountTier";
 
 type FilterType = "all" | AccountTier;
 type ViewMode = "list" | "grid";
-export type QuotaWindow = "5h" | "weekly";
+export type QuotaWindow = "both" | "5h" | "weekly";
 
 
 function Accounts() {
@@ -65,7 +65,7 @@ function Accounts() {
 
   const [quotaWindow, setQuotaWindow] = useState<QuotaWindow>(() => {
     const saved = localStorage.getItem('accounts_quota_window');
-    return (saved === '5h' || saved === 'weekly') ? saved : '5h';
+    return (saved === 'both' || saved === '5h' || saved === 'weekly') ? saved : 'both';
   });
 
   // Save view mode preference
@@ -505,8 +505,20 @@ function Accounts() {
           )}
         </div>
 
-        {/* 配额周期切换 (5H / 7天周配额) */}
+        {/* 配额周期切换 (全部 5H+周 / 5H / 7天周配额) */}
         <div className="flex gap-1 bg-gray-100 dark:bg-base-200 p-1 rounded-lg shrink-0 items-center">
+          <button
+            className={cn(
+              "px-2 py-1 text-xs font-semibold rounded-md transition-all flex items-center gap-1",
+              quotaWindow === "both"
+                ? "bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm"
+                : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content",
+            )}
+            onClick={() => setQuotaWindow("both")}
+            title={t("accounts.quota_window_both", "同时显示5小时与7天周配额")}
+          >
+            <span>5H+周</span>
+          </button>
           <button
             className={cn(
               "px-2 py-1 text-xs font-semibold rounded-md transition-all flex items-center gap-1",

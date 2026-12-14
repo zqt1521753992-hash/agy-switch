@@ -1,4 +1,4 @@
-import { weeklyQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
+import { poolQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
 import type { BucketValuation } from '../../utils/quotaValuation';
 import { findBucketForWeekly, findBucketFor5h, formatValuationDisplay, formatValuationStructured } from '../../utils/quotaValuation';
 /**
@@ -78,7 +78,7 @@ interface AccountTableProps {
     onViewCycleHistory?: (accountId: string) => void;
     /** 拖拽排序回调，当用户完成拖拽时触发 */
     onReorder?: (accountIds: string[]) => void;
-    quotaWindow?: '5h' | 'weekly';
+    quotaWindow?: 'both' | '5h' | 'weekly';
     valuationsMap?: Record<string, BucketValuation[]>;
 }
 
@@ -96,7 +96,7 @@ interface SortableRowProps {
     onDelete: () => void;
     onExport?: () => void;
     onViewCycleHistory?: () => void;
-    quotaWindow?: '5h' | 'weekly';
+    quotaWindow?: 'both' | '5h' | 'weekly';
     valuations?: BucketValuation[];
     isDragDisabled?: boolean;
 }
@@ -113,7 +113,7 @@ interface AccountRowContentProps {
     onDelete: () => void;
     onExport?: () => void;
     onViewCycleHistory?: () => void;
-    quotaWindow?: '5h' | 'weekly';
+    quotaWindow?: 'both' | '5h' | 'weekly';
     valuations?: BucketValuation[];
 }
 
@@ -151,15 +151,21 @@ function isModelProtected(protectedModels: string[] | undefined, modelName: stri
  * 提取账号的最快配额重置时间（毫秒时间戳）
  * 用于表格排序
  */
-function extractAccountResetTime(account: Account, quotaWindow?: '5h' | 'weekly'): number | null {
+function extractAccountResetTime(account: Account, quotaWindow?: 'both' | '5h' | 'weekly'): number | null {
     let earliestTime: number | null = null;
 
-    if (quotaWindow === 'weekly') {
-        const groups = account.quota?.quota_groups || [];
+    const groups = account.quota?.quota_groups || [];
+    if (groups.length > 0) {
         for (const group of groups) {
             for (const bucket of group.buckets || []) {
                 const isWeekly = bucket.window.toLowerCase().includes('week') || bucket.bucket_id.toLowerCase().includes('week');
-                if (isWeekly && bucket.reset_time) {
+                const matches =
+                    !quotaWindow || quotaWindow === 'both'
+                        ? true
+                        : quotaWindow === 'weekly'
+                            ? isWeekly
+                            : !isWeekly;
+                if (matches && bucket.reset_time) {
                     const t = new Date(bucket.reset_time).getTime();
                     if (!isNaN(t) && (earliestTime === null || t < earliestTime)) {
                         earliestTime = t;
@@ -168,10 +174,10 @@ function extractAccountResetTime(account: Account, quotaWindow?: '5h' | 'weekly'
             }
         }
     } else {
-        // Sort by the displayed window, never by a fused weekly limit in the 5h view.
+        // Fallback for legacy accounts without quota_groups
         const models = account.quota?.models || [];
         for (const model of models) {
-            const { resetTime } = modelQuotaForWindow(model, account.quota, quotaWindow);
+            const { resetTime } = modelQuotaForWindow(model, account.quota, quotaWindow === 'weekly' ? 'weekly' : '5h');
             if (resetTime) {
                 const t = new Date(resetTime).getTime();
                 if (!isNaN(t) && (earliestTime === null || t < earliestTime)) {
@@ -312,11 +318,12 @@ function AccountRowContent({
     const { config } = useConfigStore();
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
 
-    // 解析周配额项 (当处于 weekly 视图时)
-    const weeklyItems = useMemo(() => {
-        if (quotaWindow !== 'weekly') return [];
-        return weeklyQuotaItems(account.quota).map(item => ({ ...item,
+    // 解析共享池/独立池配额项（支持 5h / weekly / both 同时展示）
+    const poolItems = useMemo(() => {
+        return poolQuotaItems(account.quota, quotaWindow || 'both').map(item => ({
+            ...item,
             poolBadge: item.shared ? t('accounts.shared_pool') : t('accounts.dedicated_pool'),
+            windowBadge: item.window === 'weekly' ? t('accounts.quota_window_weekly_short', '周配额') : '5H',
             Icon: item.isClaude ? BrainCircuit : Sparkles,
         }));
     }, [quotaWindow, account.quota?.quota_groups, t]);
@@ -434,10 +441,11 @@ function AccountRowContent({
                     </div>
                 ) : (
                     <div className="flex flex-col gap-1.5 py-0.5 w-full">
-                        {quotaWindow === 'weekly' && weeklyItems.length > 0 ? (
-                            weeklyItems.map((item) => {
+                        {poolItems.length > 0 ? (
+                            poolItems.map((item) => {
                                 const bucketId = item.bucketId || item.id;
-                                const valuation = findBucketForWeekly(valuations, bucketId);
+                                const mappedPool = item.poolKind === 'argon' ? 'argon' : item.poolKind === 'carbon' ? 'carbon' : item.poolKind === 'other' ? 'third_party' : 'gemini';
+                                const valuation = findBucketForWeekly(valuations, bucketId) ?? findBucketFor5h(valuations, mappedPool, item.window);
                                 const valStructured = config?.quota_valuation?.enabled !== false
                                     ? formatValuationStructured(
                                         valuation,
@@ -460,14 +468,15 @@ function AccountRowContent({
                                         label={
                                             <span className="flex items-center gap-1.5 truncate">
                                                 <span>{item.title}</span>
-                                                <span className="shrink-0">
+                                                <span className="shrink-0 text-[10px] font-normal opacity-75">
                                                     {item.poolBadge}
                                                 </span>
                                             </span>
                                         }
-                                        title={`${item.title} (${item.poolBadge})`}
+                                        title={`${item.title} · ${item.windowBadge} (${item.poolBadge})`}
                                         percentage={item.percentage}
                                         resetTime={item.resetTime}
+                                        windowLabel={item.windowBadge}
                                         Icon={item.Icon}
                                         valuationStructured={valStructured}
                                         valuationLine={valDisplay?.line}
@@ -477,7 +486,7 @@ function AccountRowContent({
                             })
                         ) : (
                             displayModels.map((model) => {
-                                const resolved = modelQuotaForWindow(model.data, account.quota, quotaWindow);
+                                const resolved = modelQuotaForWindow(model.data, account.quota, quotaWindow === 'weekly' ? 'weekly' : '5h');
                                 const pool = model.data
                                     ? modelQuotaPoolKind(model.data.name, model.data.display_name)
                                     : (model.id.toLowerCase().includes('claude') || model.id.toLowerCase().includes('gpt')
@@ -773,7 +782,7 @@ function AccountTable({
                                     )}
                                     title={t('accounts.table.sort_by_reset_time', '点击按配额重置时间排序')}
                                 >
-                                    <span>{quotaWindow === 'weekly' ? t('accounts.table.weekly_quota', '周配额') : t('accounts.table.quota')}</span>
+                                    <span>{quotaWindow === 'both' ? '5H / 周配额' : quotaWindow === 'weekly' ? t('accounts.table.weekly_quota', '周配额') : t('accounts.table.quota')}</span>
                                     {sortConfig.key === 'reset_time' ? (
                                         sortConfig.direction === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" /> : <ArrowDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                                     ) : (

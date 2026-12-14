@@ -37,7 +37,7 @@ interface AccountGridProps {
     onExport?: (accountId: string) => void;
     onViewCycleHistory?: (accountId: string) => void;
     onReorder?: (accountIds: string[]) => void;
-    quotaWindow?: '5h' | 'weekly';
+    quotaWindow?: 'both' | '5h' | 'weekly';
     valuationsMap?: Record<string, BucketValuation[]>;
 }
 
@@ -54,7 +54,7 @@ interface SortableAccountCardProps {
     onDelete: () => void;
     onExport?: () => void;
     onViewCycleHistory?: () => void;
-    quotaWindow?: '5h' | 'weekly';
+    quotaWindow?: 'both' | '5h' | 'weekly';
     valuations?: BucketValuation[];
 }
 

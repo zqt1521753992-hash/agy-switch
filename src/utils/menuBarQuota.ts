@@ -13,6 +13,58 @@ export function weeklyQuotaItems(quota?: QuotaData) {
     }));
 }
 
+export interface PoolQuotaItem {
+  id: string;
+  bucketId: string;
+  window: '5h' | 'weekly';
+  poolKind: QuotaPoolKind | null;
+  title: string;
+  shared: boolean;
+  isClaude: boolean;
+  percentage: number | null;
+  resetTime: string;
+}
+
+/** Pool-level quota items for account cards/tables supporting 5h, weekly, or both windows together. */
+export function poolQuotaItems(
+  quota?: QuotaData,
+  windowMode: 'both' | '5h' | 'weekly' = 'both',
+): PoolQuotaItem[] {
+  return (quota?.quota_groups || []).flatMap(group => {
+    const items: PoolQuotaItem[] = [];
+    for (const b of group.buckets || []) {
+      const rawWin = b.window.trim().toLowerCase();
+      const isWeekly = rawWin === 'weekly' || b.bucket_id.toLowerCase().endsWith('-weekly');
+      const bucketWindow: '5h' | 'weekly' = isWeekly ? 'weekly' : '5h';
+      if (windowMode !== 'both' && bucketWindow !== windowMode) continue;
+      const kind = quotaPoolKind(b.bucket_id, group.display_name);
+      items.push({
+        id: `${group.display_name}-${b.bucket_id}-${bucketWindow}`,
+        bucketId: b.bucket_id,
+        window: bucketWindow,
+        poolKind: kind,
+        title:
+          kind === 'argon'
+            ? 'Gemini 4 Argon'
+            : kind === 'carbon'
+              ? 'Gemini 4 Carbon'
+              : kind === 'gemini'
+                ? 'Gemini'
+                : kind === 'other'
+                  ? 'Claude + GPT'
+                  : group.display_name || b.display_name || b.bucket_id,
+        shared: kind === 'gemini' || kind === 'other',
+        isClaude: kind === 'other',
+        percentage: observedPercentage(b.remaining_fraction, b.remaining_fraction_known, true),
+        resetTime: b.reset_time,
+      });
+    }
+    // Always order 5h before weekly within the same pool
+    items.sort((a, b) => (a.window === b.window ? 0 : a.window === '5h' ? -1 : 1));
+    return items;
+  });
+}
+
 export interface CompactQuotaRow {
   id: string;
   label: string;

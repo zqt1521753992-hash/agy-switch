@@ -1,0 +1,49 @@
+name: Build Windows Custom
+
+on:
+  push:
+    branches: [main, custom-pool-view]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Windows (x64 Custom)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Ensure Windows Tauri CLI binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if node -e "require('@tauri-apps/cli-win32-x64-msvc')" 2>/dev/null; then exit 0; fi
+          CLI_VERSION="$(node -p "require('./node_modules/@tauri-apps/cli/package.json').version")"
+          curl -fLsS "https://registry.npmjs.org/@tauri-apps/cli-win32-x64-msvc/-/cli-win32-x64-msvc-${CLI_VERSION}.tgz" -o cli-win32.tgz
+          mkdir -p node_modules/@tauri-apps/cli-win32-x64-msvc
+          tar -xzf cli-win32.tgz -C node_modules/@tauri-apps/cli-win32-x64-msvc --strip-components=1
+          node -e "require('@tauri-apps/cli-win32-x64-msvc')"
+      - name: Build Windows binaries
+        run: |
+          npm run tauri build -- --no-bundle -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+      - name: Stage Windows executables
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/custom | Out-Null
+          Copy-Item src-tauri/target/release/agy-switch-desktop.exe artifacts/custom/
+          Copy-Item src-tauri/target/release/agy-switch.exe artifacts/custom/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agy-switch-windows-custom
+          path: artifacts/custom/
+          if-no-files-found: error
+          retention-days: 14
