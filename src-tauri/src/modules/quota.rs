@@ -565,12 +565,24 @@ async fn fetch_quota_summary_from_endpoints(
 /// Retain the primary model observation when no matching pool was reported.
 /// Never borrow a shared pool for Argon, or a model pool for shared Gemini.
 fn fuse_model_quotas(models: &mut [crate::models::quota::ModelQuota], groups: &[crate::models::quota::QuotaGroup]) {
-    use crate::models::quota::{model_quota_pool, quota_pool};
+    use crate::models::quota::{model_quota_pool, quota_pool, QuotaPool};
+    let has_carbon_bucket = groups.iter().any(|group| {
+        group.buckets.iter().any(|bucket| quota_pool(&bucket.bucket_id, &group.display_name) == Some(QuotaPool::Carbon))
+    });
+    let gemini_group_includes_carbon = !has_carbon_bucket && groups.iter().any(|group| {
+        let is_gemini_group = group.buckets.iter().any(|bucket| quota_pool(&bucket.bucket_id, &group.display_name) == Some(QuotaPool::Gemini));
+        is_gemini_group && group.description.as_deref().is_some_and(|desc| {
+            desc.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.eq_ignore_ascii_case("carbon"))
+        })
+    });
     for model in models {
         if model.name.to_ascii_lowercase().ends_with("-disabled") {
             continue;
         }
-        let Some(pool) = model_quota_pool(&model.name, model.display_name.as_deref()) else { continue; };
+        let Some(mut pool) = model_quota_pool(&model.name, model.display_name.as_deref()) else { continue; };
+        if pool == QuotaPool::Carbon && gemini_group_includes_carbon {
+            pool = QuotaPool::Gemini;
+        }
         let buckets: Vec<_> = groups.iter().flat_map(|group| group.buckets.iter()
             .filter(move |bucket| quota_pool(&bucket.bucket_id, &group.display_name) == Some(pool))).collect();
         let resolve_window = |window: &str| {
@@ -696,6 +708,25 @@ mod tests {
             assert!(models[0].quota_bucket_id.is_none());
             assert_eq!(models[0].percentage, 40);
         }
+    }
+    #[test]
+    fn carbon_fuses_into_shared_gemini_when_gemini_group_explicitly_lists_carbon() {
+        let groups: Vec<crate::models::quota::QuotaGroup> = serde_json::from_value(json!([
+            {
+                "display_name": "Gemini Models",
+                "description": "Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen",
+                "buckets": [
+                    {"bucket_id":"gemini-weekly","window":"weekly","remaining_fraction":0.77,"remaining_fraction_known":true,"reset_time":"2030-01-07T00:00:00Z"},
+                    {"bucket_id":"gemini-5h","window":"5h","remaining_fraction":0.12,"remaining_fraction_known":true,"reset_time":"2030-01-01T05:00:00Z"}
+                ]
+            }
+        ])).unwrap();
+        let mut models = serde_json::from_value::<Vec<crate::models::quota::ModelQuota>>(json!([
+            {"name":"gemini-4-carbon-high","display_name":"Gemini Carbon (High)","percentage":100,"reset_time":""}
+        ])).unwrap();
+        fuse_model_quotas(&mut models, &groups);
+        assert_eq!(models[0].percentage, 12);
+        assert_eq!(models[0].quota_bucket_id.as_deref(), Some("gemini-5h"));
     }
     #[test]
     fn quota_fusion_caps_by_weekly_when_weekly_is_more_restrictive_than_5h() {

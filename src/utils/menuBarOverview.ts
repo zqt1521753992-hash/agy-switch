@@ -62,9 +62,9 @@ export function menuBarAccount(account: DashboardAccount, now: number, staleMinu
     if ([...owners].some(([key, values]) => values.size > 1 && values.has(family) && JSON.parse(key)[1] === window)) return unknown('conflict');
     const rows = pools.flatMap(pool => pool.windows.filter(row => row.kind === family && row.window.trim().toLowerCase() === window));
     if (!rows.length || rows.some(row => row.remaining === null || row.key.startsWith('unidentified:'))) return unknown(rows.some(row => row.conflict) ? 'conflict' : 'unknown');
-    if (rows.some(row => !validReset(row.resetTime, now))) return unknown(rows.some(row => Number.isFinite(Date.parse(row.resetTime)) && Date.parse(row.resetTime) <= now) ? 'expired' : 'unknown');
+    if (rows.some(row => !(row.resetTime.trim() === '' && row.remaining === 100) && !validReset(row.resetTime, now))) return unknown(rows.some(row => Number.isFinite(Date.parse(row.resetTime)) && Date.parse(row.resetTime) <= now) ? 'expired' : 'unknown');
     return { remaining: rows.reduce((sum, row) => sum + (row.remaining as number), 0) / rows.length,
-      reason: null, resets: [...new Set(rows.map(row => row.resetTime))], pools: rows.length };
+      reason: null, resets: [...new Set(rows.map(row => row.resetTime).filter(Boolean))], pools: rows.length };
   }
   return { account, switchable: !unavailable,
     argonWeekly: quota('argon', 'weekly'), argonReported: pools.some(pool => pool.windows.some(row => row.kind === 'argon')),

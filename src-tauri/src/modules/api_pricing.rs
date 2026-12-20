@@ -10,7 +10,7 @@ const AGENT_PLATFORM_PRICING_URL: &str =
     "https://platform.claude.com/docs/en/about-claude/pricing.md";
 const EXCHANGE_RATE_API_URL: &str = "https://open.er-api.com/v6/latest/USD";
 const CACHE_TTL_SECONDS: i64 = 24 * 60 * 60;
-const PARSER_REVISION: u32 = 5;
+const PARSER_REVISION: u32 = 6;
 const DEFAULT_USD_TO_CNY: f64 = 7.25;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +275,7 @@ pub fn builtin_fallback_prices() -> Vec<ApiPricing> {
         ApiPricing { model: "gemini-4-argon".into(), input: carbon_input, output: carbon_output, cached: carbon_cached },
         ApiPricing { model: "gemini-4-hydrogen".into(), input: 1.50, output: 7.50, cached: 0.075 },
         ApiPricing { model: "gemini-4-neon".into(), input: 3.00, output: 15.00, cached: 0.15 },
+        ApiPricing { model: "gemini-helium".into(), input: 1.50, output: 7.50, cached: 0.075 },
         ApiPricing { model: "gemini-3.8-flash".into(), input: flash_input, output: flash_output, cached: flash_cached },
         ApiPricing { model: "gemini-3.6-flash".into(), input: flash_input, output: flash_output, cached: flash_cached },
         ApiPricing { model: "gemini-3.5-flash-lite".into(), input: 0.30, output: 2.50, cached: 0.03 },
@@ -370,15 +371,18 @@ fn parse_gemini_html_prices(html: &str, today: NaiveDate) -> Vec<ApiPricing> {
 }
 
 fn parse_gemini_markdown_prices(content: &str, today: NaiveDate) -> Vec<ApiPricing> {
-    let heading_regex = Regex::new(r#"(?m)^##\s+[^\n]*?\{%\s*id="(gemini-[^"]+)"\s*%\}"#)
-        .expect("valid markdown heading regex");
+    let heading_regex = Regex::new(
+        r#"(?m)^##\s+[^\n]*?(?:\{%\s*id="(gemini-[^"]+)"\s*%\}|\{#(gemini-[^}\s]+)\})"#,
+    )
+    .expect("valid markdown heading regex");
     let mut headings = Vec::new();
     for capture in heading_regex.captures_iter(content) {
         let Some(full) = capture.get(0) else { continue; };
-        let Some(model) = capture.get(1) else { continue; };
+        let Some(model) = capture.get(1).or_else(|| capture.get(2)) else { continue; };
         headings.push((full.start(), full.end(), model.as_str().to_string()));
     }
 
+    let standard_line_regex = Regex::new(r"(?m)^Standard[ \t]*$").expect("valid Standard line regex");
     let mut results = Vec::new();
     for (index, (_, end, model)) in headings.iter().enumerate() {
         let section_end = headings.get(index + 1).map(|h| h.0).unwrap_or(content.len());
@@ -391,22 +395,33 @@ fn parse_gemini_markdown_prices(content: &str, today: NaiveDate) -> Vec<ApiPrici
             } else {
                 after_std
             }
+        } else if let Some(m) = standard_line_regex.find(section) {
+            &section[m.end()..]
         } else {
             section
         };
 
-        let table_content = if let Some(tbl_start) = tab_content.find("{% table %}") {
-            let after_tbl = &tab_content[tbl_start + "{% table %}".len()..];
-            if let Some(tbl_end) = after_tbl.find("{% /table %}") {
-                &after_tbl[..tbl_end]
+        let rows = if let Some(tbl_start) = tab_content.find("<table") {
+            let after_tbl = &tab_content[tbl_start..];
+            let table_html = if let Some(tbl_end) = after_tbl.find("</table>") {
+                &after_tbl[..tbl_end + "</table>".len()]
             } else {
                 after_tbl
-            }
+            };
+            parse_table_rows(table_html)
         } else {
-            tab_content
+            let table_content = if let Some(tbl_start) = tab_content.find("{% table %}") {
+                let after_tbl = &tab_content[tbl_start + "{% table %}".len()..];
+                if let Some(tbl_end) = after_tbl.find("{% /table %}") {
+                    &after_tbl[..tbl_end]
+                } else {
+                    after_tbl
+                }
+            } else {
+                tab_content
+            };
+            parse_markdown_table_rows(table_content)
         };
-
-        let rows = parse_markdown_table_rows(table_content);
         let mut input = None;
         let mut output = None;
         let mut cached = None;
@@ -999,5 +1014,52 @@ mod tests {
         assert_eq!((sonnet.input, sonnet.output, sonnet.cached), (3.0, 15.0, 0.30));
         let haiku = prices.iter().find(|p| p.model == "Claude Haiku 5.5").unwrap();
         assert_eq!((haiku.input, haiku.output, haiku.cached), (0.10, 0.50, 0.01));
+    }
+
+    #[test]
+    fn parses_gemini_anchor_markdown_with_html_tables_and_helium() {
+        let md = r#"
+## Gemini Neon {#gemini-4-neon}
+
+Standard
+
+<table>
+<thead><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr></thead>
+<tbody>
+<tr><th>Input price</th><th>Not available</th><th>$3.00</th></tr>
+<tr><td>Output price (including thinking tokens)</td><td>Not available</td><td>$15.00</td></tr>
+<tr><td>Context caching price</td><td>Not available</td><td>$0.15</td></tr>
+</tbody>
+</table>
+
+Batch
+
+<table>
+<tbody>
+<tr><th>Input price</th><th>Not available</th><th>$1.50</th></tr>
+<tr><td>Output price</td><td>Not available</td><td>$7.50</td></tr>
+</tbody>
+</table>
+
+## Gemini Helium {#gemini-helium}
+
+Standard
+
+<table>
+<tbody>
+<tr><th>Input price</th><th>Free of charge</th><th>$1.50</th></tr>
+<tr><td>Output price (including thinking tokens)</td><td>Free of charge</td><td>$7.50</td></tr>
+<tr><td>Context caching price</td><td>Free of charge</td><td>$0.075</td></tr>
+</tbody>
+</table>
+        "#;
+        let prices = parse_gemini_prices(md, NaiveDate::from_ymd_opt(2026, 12, 20).unwrap());
+        assert_eq!(prices.len(), 2);
+        assert_eq!(prices[0].model, "gemini-4-neon");
+        assert_eq!((prices[0].input, prices[0].output, prices[0].cached), (3.0, 15.0, 0.15));
+        assert_eq!(prices[1].model, "gemini-helium");
+        assert_eq!((prices[1].input, prices[1].output, prices[1].cached), (1.5, 7.5, 0.075));
+        assert!(builtin_fallback_prices().iter().any(|price| price.model == "gemini-helium"
+            && (price.input, price.output, price.cached) == (1.5, 7.5, 0.075)));
     }
 }

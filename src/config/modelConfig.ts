@@ -122,6 +122,62 @@ export const MODEL_CONFIG: Record<string, ModelConfig> = {
         group: 'Gemini 4',
         tags: ['neon', 'high'],
     },
+    'gemini-4-neon-medium': {
+        label: 'Gemini 4 Neon (Medium)',
+        shortLabel: 'G4 Neon',
+        protectedKey: 'gemini-pro',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['neon', 'medium'],
+    },
+    'gemini-4-neon-low': {
+        label: 'Gemini 4 Neon (Low)',
+        shortLabel: 'G4 Neon',
+        protectedKey: 'gemini-pro',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['neon', 'low'],
+    },
+    'gemini-helium': {
+        label: 'Gemini Helium',
+        shortLabel: 'G Helium',
+        protectedKey: 'gemini-flash',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['helium'],
+    },
+    'gemini-helium-xhigh': {
+        label: 'Gemini Helium (XHigh)',
+        shortLabel: 'G Helium',
+        protectedKey: 'gemini-flash',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['helium', 'xhigh'],
+    },
+    'gemini-helium-high': {
+        label: 'Gemini Helium (High)',
+        shortLabel: 'G Helium',
+        protectedKey: 'gemini-flash',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['helium', 'high'],
+    },
+    'gemini-helium-medium': {
+        label: 'Gemini Helium (Medium)',
+        shortLabel: 'G Helium',
+        protectedKey: 'gemini-flash',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['helium', 'medium'],
+    },
+    'gemini-helium-low': {
+        label: 'Gemini Helium (Low)',
+        shortLabel: 'G Helium',
+        protectedKey: 'gemini-flash',
+        Icon: Gemini.Color,
+        group: 'Gemini 4',
+        tags: ['helium', 'low'],
+    },
     'gemini-4-hydrogen': {
         label: 'Gemini 4 Hydrogen',
         shortLabel: 'G4 Hydrogen',
@@ -462,6 +518,8 @@ export function getModelSortWeight(modelId: string): number {
     const geminiVer = id.match(/^gemini-(\d+(\.\d+)?)/);
     if (id.includes('orchestrator')) {
         weight += 49000;
+    } else if (id.startsWith('gemini-helium')) {
+        weight += 50000;
     } else if (geminiVer) {
         const v = parseFloat(geminiVer[1]);
         // 动态计算：版本越高权重数字越小，如 4.0 -> 50000, 3.8 -> 54000, 3.1 -> 68000, 2.5 -> 80000
@@ -501,6 +559,10 @@ export function getModelSortWeight(modelId: string): number {
         weight += 100;
     } else if (id.includes('argon')) {
         weight += 150;
+    } else if (id.includes('neon')) {
+        weight += 175;
+    } else if (id.includes('helium')) {
+        weight += 190;
     } else if (id.includes('hydrogen')) {
         weight += 200;
     }

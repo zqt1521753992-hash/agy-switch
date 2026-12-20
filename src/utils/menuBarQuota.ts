@@ -128,7 +128,15 @@ export function effectiveModelQuota(
   if (!model?.name || !quota?.quota_groups?.length) {
     return { percentage: basePercentage, resetTime: baseResetTime };
   }
-  const pool = modelQuotaPoolKind(model.name, model.display_name);
+  const rawPool = modelQuotaPoolKind(model.name, model.display_name);
+  const hasCarbonBucket = quota.quota_groups.some(group =>
+    (group.buckets || []).some(bucket => quotaPoolKind(bucket.bucket_id, group.display_name) === 'carbon'),
+  );
+  const geminiIncludesCarbon = !hasCarbonBucket && quota.quota_groups.some(group =>
+    (group.buckets || []).some(bucket => quotaPoolKind(bucket.bucket_id, group.display_name) === 'gemini')
+    && /\bcarbon\b/i.test(group.description || ''),
+  );
+  const pool = rawPool === 'carbon' && geminiIncludesCarbon ? 'gemini' : rawPool;
   if (!pool || (basePercentage === null && pool !== 'argon' && pool !== 'carbon')) {
     return { percentage: basePercentage, resetTime: baseResetTime };
   }
@@ -178,7 +186,15 @@ export function modelQuotaForWindow(
   quota: QuotaData | undefined,
   requestedWindow: '5h' | 'weekly' = '5h',
 ): { percentage: number | null; resetTime?: string; window: '5h' | 'weekly' } {
-  const pool = modelQuotaPoolKind(model?.name || '', model?.display_name);
+  const rawPool = modelQuotaPoolKind(model?.name || '', model?.display_name);
+  const hasCarbonBucket = (quota?.quota_groups || []).some(group =>
+    (group.buckets || []).some(bucket => quotaPoolKind(bucket.bucket_id, group.display_name) === 'carbon'),
+  );
+  const geminiIncludesCarbon = !hasCarbonBucket && (quota?.quota_groups || []).some(group =>
+    (group.buckets || []).some(bucket => quotaPoolKind(bucket.bucket_id, group.display_name) === 'gemini')
+    && /\bcarbon\b/i.test(group.description || ''),
+  );
+  const pool = rawPool === 'carbon' && geminiIncludesCarbon ? 'gemini' : rawPool;
   if (model?.name?.trim().toLowerCase().endsWith('-disabled')) {
     return { percentage: null, resetTime: undefined, window: pool === 'argon' ? 'weekly' : requestedWindow };
   }

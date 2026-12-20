@@ -82,6 +82,13 @@ test('unknown fractions, unnamed buckets, invalid and expired resets never becom
     assert.equal(aggregateMenuBar(views([a]),'all','5h').remaining,null);
   }
 });
+test('unused full bucket with empty reset_time stays valid while partial bucket with empty reset_time stays unknown',()=>{
+  const a=account('a',[.8,.6],[1,.9]);
+  a.quota.groups[1].buckets[0].reset_time='';
+  assert.equal(menuBarAccount(a,now).windows['5h'].other.remaining,100);
+  assert.deepEqual(menuBarAccount(a,now).windows['5h'].other.resets,[]);
+  assert.equal(aggregateMenuBar(views([a]),'all','5h').remaining,90);
+});
 test('all-series requires complete selected-family coverage',()=>{
   const a=account('a');a.quota.groups.pop();
   assert.equal(aggregateMenuBar(views([a]),'gemini','5h').remaining,80);
